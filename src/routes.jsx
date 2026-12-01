@@ -1,9 +1,9 @@
 // src/routes/AppRoutes.tsx (or src/AppRoutes.tsx - whichever path you're using)
 import React, { Suspense } from "react";
-import { Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { Routes, Route, Navigate, useLocation, useParams, Link } from "react-router-dom";
 import MainLayout from "./layouts/MainLayout";
 import { useAuth } from "./context/AuthContext";
-import { isCoachRole, isSuperAdmin } from "./utils/roles";
+import { isCoachRole, isSuperAdmin, isPendingAdminSession } from "./utils/roles";
 import { PRICING_RETURN_KEY } from "./utils/pricingNavigation";
 import {
   canAccessPremiumFeatures,
@@ -91,7 +91,7 @@ const PremiumRoute = ({ children }) => {
   const { user, loading } = useAuth();
   const location = useLocation();
   if (loading) return <RouteLoader />;
-  if (!user) return <Navigate to="/signin" replace />;
+  if (!user) return <Navigate to="/signin" replace state={{ from: location }} />;
 
   const redirect = premiumAccessRedirect(user);
   if (redirect === "/pricing") {
@@ -158,6 +158,56 @@ const AdminRoute = ({ children }) => {
     return <Navigate to="/dashboard" replace />;
   }
   return children;
+};
+
+/** Requires authenticated coach or superadmin role (used for escalation email deep-links). */
+const CoachRoute = ({ children }) => {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+  if (loading) return <RouteLoader />;
+  if (!user) return <Navigate to="/signin" replace state={{ from: location }} />;
+  if (isPendingAdminSession(user)) {
+    return <Navigate to="/admin/verify-otp" replace state={{ from: location }} />;
+  }
+  if (!isCoachRole(user.role)) {
+    return (
+      <MainLayout>
+        <div className="min-h-[60vh] flex items-center justify-center px-4 py-16">
+          <div className="max-w-md w-full bg-white rounded-[2rem] border border-gray-100 shadow-sm p-8 text-center space-y-4">
+            <p className="text-xs font-black uppercase tracking-widest text-rose-600">
+              Access denied
+            </p>
+            <h1 className="text-2xl font-black text-gray-900 tracking-tight">
+              Coach access required
+            </h1>
+            <p className="text-sm font-medium text-gray-500 leading-relaxed">
+              This escalation link is restricted to Lift &amp; Launch coaches and administrators.
+            </p>
+            <Link
+              to="/dashboard"
+              className="inline-flex items-center justify-center px-5 py-3 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-black text-xs font-black uppercase tracking-widest transition-all"
+            >
+              Back to dashboard
+            </Link>
+          </div>
+        </div>
+      </MainLayout>
+    );
+  }
+  return children;
+};
+
+const CoachCaseRedirect = () => {
+  const { caseId, sessionId } = useParams();
+  if (sessionId) {
+    return (
+      <Navigate
+        to={`/dashboard/coach/cases/${caseId}/chat?session=${encodeURIComponent(sessionId)}`}
+        replace
+      />
+    );
+  }
+  return <Navigate to={`/dashboard/coach/cases/${caseId}`} replace />;
 };
 
 const AdminDashboardView = React.lazy(
@@ -495,10 +545,29 @@ const AppRoutes = () => {
           <Route path="diagnosis" element={<CoachDiagnosis />} />
           <Route path="plan" element={<CoachPlan />} />
           <Route path="chat" element={<CoachChat />} />
+          <Route path="sessions/:sessionId" element={<CoachChat />} />
           <Route path="domains" element={<CoachDomains />} />
           <Route path="workspace" element={<CoachWorkspace />} />
           <Route path="artifacts/:artifactId" element={<CoachArtifact />} />
         </Route>
+
+        {/* Escalation email deep-links (/coach/cases/:caseId[/sessions/:sessionId]) */}
+        <Route
+          path="/coach/cases/:caseId/sessions/:sessionId"
+          element={
+            <CoachRoute>
+              <CoachCaseRedirect />
+            </CoachRoute>
+          }
+        />
+        <Route
+          path="/coach/cases/:caseId"
+          element={
+            <CoachRoute>
+              <CoachCaseRedirect />
+            </CoachRoute>
+          }
+        />
 
         <Route
           path="/dashboard/profile"

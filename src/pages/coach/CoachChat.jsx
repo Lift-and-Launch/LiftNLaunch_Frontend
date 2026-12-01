@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import {
   Loader2,
   Send,
@@ -12,6 +12,8 @@ import {
   Check,
   Trash2,
   X,
+  LifeBuoy,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   LoadingBlock,
@@ -21,6 +23,8 @@ import {
 } from '../../components/coach/CoachShared';
 import CoachMarkdown from '../../components/coach/CoachMarkdown';
 import { useCoachAiConsent } from '../../components/coach/AiConsent';
+import EscalateCoachModal from '../../components/coach/EscalateCoachModal';
+import { useCoachCaseOptional } from '../../context/CoachCaseContext';
 import Seo from '../../seo/Seo';
 import {
   coachApi,
@@ -155,7 +159,12 @@ function DeleteSessionModal({ target, deleting, error, onClose, onConfirm }) {
 }
 
 export default function CoachChat() {
-  const { caseId } = useParams();
+  const { caseId, sessionId: paramSessionId } = useParams();
+  const [searchParams] = useSearchParams();
+  const targetSessionId = paramSessionId || searchParams.get('session') || null;
+  const coachCaseCtx = useCoachCaseOptional();
+  const caseMeta = coachCaseCtx?.caseMeta;
+  const refreshCase = coachCaseCtx?.refreshCase;
   const threadRef = useRef(null);
   const latestTurnRef = useRef(null);
   const inputRef = useRef(null);
@@ -165,6 +174,7 @@ export default function CoachChat() {
   const [sessions, setSessions] = useState([]);
   const [sessionId, setSessionId] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [humanRecord, setHumanRecord] = useState(null);
   const [input, setInput] = useState('');
   const [capability, setCapability] = useState('general');
   const [loading, setLoading] = useState(true);
@@ -177,6 +187,10 @@ export default function CoachChat() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deletingSession, setDeletingSession] = useState(false);
   const [deleteSessionError, setDeleteSessionError] = useState('');
+  const [escalating, setEscalating] = useState(false);
+  const [escalateOpen, setEscalateOpen] = useState(false);
+  const [escalateReason, setEscalateReason] = useState('');
+  const [escalateError, setEscalateError] = useState('');
 
   const refreshSessionList = useCallback(async () => {
     const sessRes = await coachApi.listSessions(caseId);
@@ -201,11 +215,12 @@ export default function CoachChat() {
 
   const capabilityLocked = Boolean(sessionId);
 
-  // Reset thread when switching cases; cancel in-flight work on remount/nav.
+  // Reset thread when switching cases or deep-linking to a session; cancel in-flight work on remount/nav.
   useEffect(() => {
     const guard = createRequestGuard();
     setSessionId(null);
     setMessages([]);
+    setHumanRecord(null);
     setFocusTurnIndex(null);
     setInput('');
     setError(null);
@@ -214,17 +229,25 @@ export default function CoachChat() {
 
     (async () => {
       try {
-        const sessRes = await coachApi.listSessions(caseId);
+        const [sessRes, recRes] = await Promise.all([
+          coachApi.listSessions(caseId),
+          coachApi.getHumanRecord(caseId).catch(() => null),
+        ]);
         if (guard.cancelled) return;
         const list = normalizeCoachList(sessRes, ['sessions']);
         setSessions(list);
-        if (list[0]?._id) {
-          const full = await coachApi.getSession(caseId, list[0]._id);
+        if (recRes?.data) {
+          setHumanRecord(recRes.data?.record || recRes.data);
+        }
+        const initialId = targetSessionId || list[0]?._id;
+        if (initialId) {
+          const full = await coachApi.getSession(caseId, initialId);
           if (guard.cancelled) return;
           const session = full.data?.session || full.data;
           setSessionId(session._id);
           setMessages(session.messages || []);
           setCapability(sessionCapability(session));
+          setSessions((prev) => upsertSessionInList(prev, session));
         }
       } catch (err) {
         if (guard.cancelled) return;
@@ -235,7 +258,7 @@ export default function CoachChat() {
     })();
 
     return () => guard.cancel();
-  }, [caseId]);
+  }, [caseId, targetSessionId]);
 
   useEffect(() => {
     if (focusTurnIndex == null) return;
@@ -456,6 +479,62 @@ export default function CoachChat() {
     }
   };
 
+  const openEscalate = () => {
+    setEscalateError('');
+    setEscalateReason('');
+    setEscalateOpen(true);
+  };
+
+  const closeEscalate = () => {
+    if (escalating) return;
+    setEscalateOpen(false);
+    setEscalateError('');
+  };
+
+  const submitEscalate = async () => {
+    setEscalating(true);
+    setEscalateError('');
+    setError(null);
+    try {
+      const trimmed = escalateReason.trim();
+      await coachApi.escalateCase(caseId, {
+        reason: trimmed || undefined,
+        sessionId: sessionId || undefined,
+      });
+      setEscalateOpen(false);
+      setEscalateReason('');
+      setInfo('Request sent. A human coach will follow up on your case.');
+      const recRes = await coachApi.getHumanRecord(caseId).catch(() => null);
+      if (recRes?.data) {
+        setHumanRecord(recRes.data?.record || recRes.data);
+      }
+      if (refreshCase) await refreshCase();
+    } catch (err) {
+      const parsed = parseCoachError(err, 'Could not send request');
+      setEscalateError(parsed.message);
+    } finally {
+      setEscalating(false);
+    }
+  };
+
+  const isEscalatedSession = Boolean(
+    humanRecord?.supportRequested === true &&
+      sessionId &&
+      humanRecord?.supportSessionId === sessionId
+  );
+
+  const requester = humanRecord?.requestedBy || caseMeta?.userId || caseMeta?.founder || null;
+  const requesterName =
+    requester?.name ||
+    [requester?.firstName, requester?.lastName].filter(Boolean).join(' ') ||
+    humanRecord?.founderName ||
+    '';
+  const requesterEmail = requester?.email || humanRecord?.founderEmail || '';
+  const requestedByLabel =
+    requesterName && requesterEmail
+      ? `${requesterName} (${requesterEmail})`
+      : requesterName || requesterEmail || '';
+
   const suggestions = [
     'What should I prioritize this week?',
     'Help me tighten my pricing',
@@ -466,6 +545,15 @@ export default function CoachChat() {
     <>
       <Seo title="Coach Chat | Business Coach" path={`/dashboard/coach/cases/${caseId}/chat`} noindex />
       {ConsentModal}
+      <EscalateCoachModal
+        open={escalateOpen}
+        reason={escalateReason}
+        setReason={setEscalateReason}
+        submitting={escalating}
+        error={escalateError}
+        onClose={closeEscalate}
+        onSubmit={submitEscalate}
+      />
       <DeleteSessionModal
         target={deleteTarget}
         deleting={deletingSession}
@@ -584,6 +672,16 @@ export default function CoachChat() {
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
+                        onClick={openEscalate}
+                        disabled={escalating}
+                        className={`${coachBtn} inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-yellow-200 bg-yellow-50 text-yellow-800 text-[10px] font-black uppercase tracking-widest hover:bg-yellow-100 hover:border-yellow-300`}
+                        title="Request a human coach to review this conversation"
+                      >
+                        {escalating ? <Loader2 className="animate-spin" size={12} /> : <LifeBuoy size={12} />}
+                        <span className="hidden sm:inline">Request human coach</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={startNewChat}
                         className={`${coachBtn} lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-yellow-400 text-[10px] font-black uppercase tracking-widest`}
                       >
@@ -699,6 +797,28 @@ export default function CoachChat() {
                   ref={threadRef}
                   className="flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-6 py-5 space-y-4 scroll-smooth bg-[radial-gradient(ellipse_at_top,_rgba(250,204,21,0.06),_transparent_55%),linear-gradient(to_bottom,#fafafa,#ffffff)]"
                 >
+                  {isEscalatedSession && (
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-950 shadow-sm">
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                        <div className="min-w-0 space-y-1">
+                          <p className="text-xs font-black uppercase tracking-widest text-amber-800">
+                            Human support requested
+                          </p>
+                          {humanRecord?.supportReason && (
+                            <p className="text-sm font-bold text-amber-950">
+                              Reason: &ldquo;{humanRecord.supportReason}&rdquo;
+                            </p>
+                          )}
+                          {requestedByLabel && (
+                            <p className="text-xs font-medium text-amber-800">
+                              Requested by: {requestedByLabel}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   <ErrorBox error={error} onDismiss={() => setError(null)} />
                   {info && (
                     <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-2xl px-4 py-2.5 animate-[fadeIn_0.25s_ease-out]">

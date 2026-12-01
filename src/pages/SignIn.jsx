@@ -12,19 +12,25 @@ export default function SignIn() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const from = location.state?.from?.pathname || '/dashboard';
+  const fromState = location.state?.from;
+  const from =
+    typeof fromState === 'string'
+      ? fromState
+      : fromState?.pathname
+      ? `${fromState.pathname}${fromState.search || ''}`
+      : '/dashboard';
 
   useEffect(() => {
     if (authLoading) return;
     if (!user) return;
 
     if (hasPendingAdminOtp(user)) {
-      navigate('/admin/verify-otp', { replace: true });
+      navigate('/admin/verify-otp', { replace: true, state: { from } });
       return;
     }
 
     if (user.role === 'superadmin' && user.adminOtpVerified) {
-      navigate('/admin/dashboard', { replace: true });
+      navigate(from !== '/dashboard' ? from : '/admin/dashboard', { replace: true });
       return;
     }
 

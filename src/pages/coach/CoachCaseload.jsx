@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { Briefcase, Loader2, FileText, StickyNote } from 'lucide-react';
+import { Briefcase, Loader2, FileText, StickyNote, AlertTriangle } from 'lucide-react';
 import { coachApi, parseCoachError } from '../../api/coach';
 import { useAuth } from '../../context/AuthContext';
 import { isCoachRole } from '../../utils/roles';
@@ -8,10 +8,34 @@ import { StatusBadge, LoadingBlock, ErrorBox, AiDisclosure, createRequestGuard, 
 import { useCoachAiConsent } from '../../components/coach/AiConsent';
 import Seo from '../../seo/Seo';
 
+function buildEscalationMap(data) {
+  const raw = data?.supportEscalations;
+  if (!raw) return {};
+  if (Array.isArray(raw)) {
+    return raw.reduce((acc, item) => {
+      const id = item?.caseId || item?.case?._id || item?.case || item?._id;
+      if (id) acc[String(id)] = item;
+      return acc;
+    }, {});
+  }
+  if (typeof raw === 'object') return raw;
+  return {};
+}
+
+function getCaseEscalation(caseItem, escalationMap) {
+  const mapped = escalationMap?.[String(caseItem?._id)];
+  if (mapped && typeof mapped === 'object') return mapped;
+  if (caseItem?.supportRequested) return caseItem;
+  if (caseItem?.humanRecord?.supportRequested) return caseItem.humanRecord;
+  if (caseItem?.escalation?.supportRequested) return caseItem.escalation;
+  return null;
+}
+
 export default function CoachCaseload() {
   const { user, loading: authLoading } = useAuth();
   const { runWithConsent, ConsentModal } = useCoachAiConsent();
   const [cases, setCases] = useState([]);
+  const [escalationMap, setEscalationMap] = useState({});
   const [selectedId, setSelectedId] = useState(null);
   const [record, setRecord] = useState(null);
   const [brief, setBrief] = useState(null);
@@ -34,6 +58,7 @@ export default function CoachCaseload() {
         if (guard.cancelled) return;
         const list = Array.isArray(res.data) ? res.data : res.data?.cases || [];
         setCases(list);
+        setEscalationMap(buildEscalationMap(res.data));
         setSelectedId((prev) => prev || list[0]?._id || null);
       } catch (err) {
         if (guard.cancelled) return;
@@ -146,30 +171,43 @@ export default function CoachCaseload() {
         ) : (
           <div className="grid lg:grid-cols-3 gap-6">
             <aside className="space-y-2">
-              {cases.map((c) => (
-                <button
-                  key={c._id}
-                  type="button"
-                  onClick={() => setSelectedId(c._id)}
-                  className={`${coachCard} group w-full text-left p-4 rounded-2xl border ${
-                    selectedId === c._id ? 'border-yellow-400 bg-yellow-50 shadow-sm' : 'border-gray-100 bg-white'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="font-black text-sm text-gray-900 transition-colors group-hover:text-yellow-800">
-                      {c.title || 'Untitled'}
-                    </p>
-                    <StatusBadge status={c.status} />
-                  </div>
-                  <Link
-                    to={`/dashboard/coach/cases/${c._id}`}
-                    className={`${coachLink} text-[10px] font-black uppercase tracking-widest text-yellow-700 mt-2 inline-block`}
-                    onClick={(e) => e.stopPropagation()}
+              {cases.map((c) => {
+                const escalation = getCaseEscalation(c, escalationMap);
+                const needsAttention = Boolean(
+                  escalation?.supportRequested ?? (escalation && escalation !== false)
+                );
+                return (
+                  <button
+                    key={c._id}
+                    type="button"
+                    onClick={() => setSelectedId(c._id)}
+                    className={`${coachCard} group w-full text-left p-4 rounded-2xl border ${
+                      selectedId === c._id ? 'border-yellow-400 bg-yellow-50 shadow-sm' : 'border-gray-100 bg-white'
+                    }`}
                   >
-                    Open case →
-                  </Link>
-                </button>
-              ))}
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="font-black text-sm text-gray-900 transition-colors group-hover:text-yellow-800">
+                        {c.title || 'Untitled'}
+                      </p>
+                      <StatusBadge status={c.status} />
+                    </div>
+                    {needsAttention && (
+                      <div className="mt-2">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest bg-yellow-100 text-yellow-800 border border-yellow-300">
+                          <AlertTriangle size={11} /> Needs attention
+                        </span>
+                      </div>
+                    )}
+                    <Link
+                      to={`/dashboard/coach/cases/${c._id}`}
+                      className={`${coachLink} text-[10px] font-black uppercase tracking-widest text-yellow-700 mt-2 inline-block`}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      Open case →
+                    </Link>
+                  </button>
+                );
+              })}
             </aside>
 
             <div className="lg:col-span-2 space-y-6">
@@ -177,6 +215,34 @@ export default function CoachCaseload() {
                 <p className="text-xs font-bold text-gray-400 flex items-center gap-2">
                   <Loader2 className="animate-spin" size={14} /> Working…
                 </p>
+              )}
+
+              {record?.supportRequested && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-amber-950 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="text-xs font-black uppercase tracking-widest text-amber-800">
+                        Human support requested
+                      </p>
+                      {record.supportReason && (
+                        <p className="text-sm font-bold text-amber-950">
+                          Reason: &ldquo;{record.supportReason}&rdquo;
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <Link
+                    to={
+                      record.supportSessionId
+                        ? `/dashboard/coach/cases/${selectedId}/chat?session=${encodeURIComponent(record.supportSessionId)}`
+                        : `/dashboard/coach/cases/${selectedId}`
+                    }
+                    className={`${coachBtn} px-4 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-black text-[10px] font-black uppercase tracking-widest`}
+                  >
+                    {record.supportSessionId ? 'Open escalated chat →' : 'Open case →'}
+                  </Link>
+                </div>
               )}
 
               <section className="p-6 rounded-[2rem] border border-gray-100 space-y-4">
