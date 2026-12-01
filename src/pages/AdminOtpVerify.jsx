@@ -1,10 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { isSuperAdmin } from '../utils/roles';
 
 export default function AdminOtpVerify() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const fromState = location.state?.from;
+  const from =
+    typeof fromState === 'string'
+      ? fromState
+      : fromState?.pathname
+      ? `${fromState.pathname}${fromState.search || ''}`
+      : null;
   const {
     user,
     loading,
@@ -27,9 +35,9 @@ export default function AdminOtpVerify() {
   useEffect(() => {
     if (loading) return;
     if (user && isSuperAdmin(user.role) && user.adminOtpVerified) {
-      navigate('/admin/dashboard', { replace: true });
+      navigate(from || '/admin/dashboard', { replace: true });
     }
-  }, [user, loading, navigate]);
+  }, [user, loading, navigate, from]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();

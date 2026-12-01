@@ -7,7 +7,7 @@ function CoachCaseLayoutInner() {
   const { caseMeta, error, setError, headerActions } = useCoachCase();
   const location = useLocation();
   // Chat/Intake manage their own internal scroll; other tabs scroll in the shell content.
-  const pinnedScroll = /\/(chat|intake)\/?$/.test(location.pathname);
+  const pinnedScroll = /\/(chat|intake)(\/|$)|\/sessions\//.test(location.pathname);
 
   return (
     <CoachCaseShell
