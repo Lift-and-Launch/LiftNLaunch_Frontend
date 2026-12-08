@@ -144,6 +144,31 @@ export const coachApi = {
     api.post(`/coach/cases/${caseId}/coach-brief`, {}).then(unwrap),
   getCoachBrief: (caseId) => api.get(`/coach/cases/${caseId}/coach-brief`).then(unwrap),
 
+  // Human coach live handoff orchestration (founder + coach)
+  requestSessionHandoff: (caseId, sessionId, body = {}) =>
+    api.post(`/coach/cases/${caseId}/sessions/${sessionId}/handoff`, body).then(unwrap),
+  getSessionHandoff: (caseId, sessionId) =>
+    api.get(`/coach/cases/${caseId}/sessions/${sessionId}/handoff`).then(unwrap),
+  joinSessionHandoff: (caseId, sessionId) =>
+    api.post(`/coach/cases/${caseId}/sessions/${sessionId}/handoff/join`, {}).then(unwrap),
+  submitHandoffRating: (caseId, ticketId, body) =>
+    api.post(`/coach/cases/${caseId}/handoff/${ticketId}/rating`, body).then(unwrap),
+  listHandoffs: () => api.get('/coach/handoffs').then(unwrap),
+  getHandoff: (ticketId, token) =>
+    api
+      .get(`/coach/handoffs/${ticketId}`, { params: token ? { token } : undefined })
+      .then(unwrap),
+  acceptHandoff: (ticketId, token) =>
+    api
+      .post(`/coach/handoffs/${ticketId}/accept`, token ? { token } : {})
+      .then(unwrap),
+  notifyHandoffUser: (ticketId) =>
+    api.post(`/coach/handoffs/${ticketId}/notify-user`, {}).then(unwrap),
+  sendHandoffMessage: (ticketId, content) =>
+    api.post(`/coach/handoffs/${ticketId}/messages`, { content }).then(unwrap),
+  completeHandoff: (ticketId) =>
+    api.post(`/coach/handoffs/${ticketId}/complete`, {}).then(unwrap),
+
   // Licensing & referrals
   getLicensing: (caseId, params) =>
     api.get(`/coach/cases/${caseId}/licensing`, { params }).then(unwrap),
@@ -203,6 +228,11 @@ export const coachApi = {
   adminCreateResource: (body) => api.post('/coach/admin/resources', body).then(unwrap),
   adminPatchResource: (id, body) =>
     api.patch(`/coach/admin/resources/${id}`, body).then(unwrap),
+  listCoaches: () => api.get('/coach/admin/coaches').then(unwrap),
+  createCoach: (body) => api.post('/coach/admin/coaches', body).then(unwrap),
+  setCoachStatus: (coachId, status) =>
+    api.patch(`/coach/admin/coaches/${coachId}/status`, { status }).then(unwrap),
+  getCoachRatingsChart: () => api.get('/coach/admin/coach-ratings').then(unwrap),
 };
 
 /** Normalize list endpoints that may return a bare array or { data | sessions | cases }. */

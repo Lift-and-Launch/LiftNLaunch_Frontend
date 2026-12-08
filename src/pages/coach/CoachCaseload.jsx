@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { Briefcase, Loader2, FileText, StickyNote, AlertTriangle } from 'lucide-react';
-import { coachApi, parseCoachError } from '../../api/coach';
+import { Briefcase, Loader2, FileText, StickyNote, AlertTriangle, Radio } from 'lucide-react';
+import { coachApi, normalizeCoachList, parseCoachError } from '../../api/coach';
+import { createCoachSocket } from '../../api/coachSocket';
 import { useAuth } from '../../context/AuthContext';
 import { isCoachRole } from '../../utils/roles';
 import { StatusBadge, LoadingBlock, ErrorBox, AiDisclosure, createRequestGuard, coachBtn, coachCard, coachLink } from '../../components/coach/CoachShared';
@@ -36,6 +37,7 @@ export default function CoachCaseload() {
   const { runWithConsent, ConsentModal } = useCoachAiConsent();
   const [cases, setCases] = useState([]);
   const [escalationMap, setEscalationMap] = useState({});
+  const [handoffs, setHandoffs] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [record, setRecord] = useState(null);
   const [brief, setBrief] = useState(null);
@@ -54,11 +56,17 @@ export default function CoachCaseload() {
     setError(null);
     (async () => {
       try {
-        const res = await coachApi.getCaseload();
+        const [res, handoffsRes] = await Promise.all([
+          coachApi.getCaseload(),
+          coachApi.listHandoffs().catch(() => null),
+        ]);
         if (guard.cancelled) return;
         const list = Array.isArray(res.data) ? res.data : res.data?.cases || [];
         setCases(list);
         setEscalationMap(buildEscalationMap(res.data));
+        if (handoffsRes) {
+          setHandoffs(normalizeCoachList(handoffsRes, ['handoffs', 'tickets']));
+        }
         setSelectedId((prev) => prev || list[0]?._id || null);
       } catch (err) {
         if (guard.cancelled) return;
@@ -92,6 +100,74 @@ export default function CoachCaseload() {
     })();
     return () => guard.cancel();
   }, [selectedId, allowed]);
+
+  // Live Socket.IO updates for incoming handoff requests
+  useEffect(() => {
+    if (!allowed) return undefined;
+    const socket = createCoachSocket();
+    const myId = user?._id || user?.id;
+
+    socket.on('handoff:requested', (payload) => {
+      if (!payload?.ticketId) return;
+      setHandoffs((prev) => {
+        if (prev.some((t) => String(t._id) === String(payload.ticketId))) return prev;
+        return [
+          {
+            _id: payload.ticketId,
+            status: 'pending',
+            reason: payload.reason,
+            createdAt: payload.createdAt,
+            caseId: { _id: payload.caseId, title: payload.caseTitle || 'Business Case' },
+            founderId: { name: payload.founderName || 'Founder' },
+            sessionId: payload.sessionId,
+          },
+          ...prev,
+        ];
+      });
+    });
+
+    socket.on('handoff:claimed', (payload) => {
+      if (!payload?.ticketId) return;
+      setHandoffs((prev) =>
+        prev
+          .map((t) =>
+            String(t._id) === String(payload.ticketId)
+              ? {
+                  ...t,
+                  status: 'claimed',
+                  claimedByCoachId: payload.claimedByCoachId,
+                  claimedByName: payload.claimedByName,
+                }
+              : t
+          )
+          .filter((t) => {
+            if (String(t._id) !== String(payload.ticketId)) return true;
+            if (!myId || !payload.claimedByCoachId) return true;
+            return String(payload.claimedByCoachId) === String(myId);
+          })
+      );
+    });
+
+    socket.on('handoff:completed', (payload) => {
+      if (!payload?.ticketId) return;
+      setHandoffs((prev) =>
+        prev.map((t) =>
+          String(t._id) === String(payload.ticketId) ? { ...t, status: 'completed' } : t
+        )
+      );
+    });
+
+    socket.on('handoff:timed_out', (payload) => {
+      if (!payload?.ticketId) return;
+      setHandoffs((prev) =>
+        prev.map((t) =>
+          String(t._id) === String(payload.ticketId) ? { ...t, status: 'timed_out' } : t
+        )
+      );
+    });
+
+    return () => socket.disconnect();
+  }, [allowed, user?._id, user?.id]);
 
   if (authLoading) return <LoadingBlock label="Checking access" />;
   if (!allowed) return <Navigate to="/dashboard/coach" replace />;
@@ -160,6 +236,53 @@ export default function CoachCaseload() {
 
         <ErrorBox error={error} onDismiss={() => setError(null)} />
         <AiDisclosure />
+
+        {handoffs.length > 0 && (
+          <section className="p-6 rounded-[2rem] border border-yellow-200 bg-yellow-50/40 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-black uppercase tracking-widest text-yellow-800 flex items-center gap-2">
+                <Radio size={14} className="text-yellow-600" /> Incoming Handoff Requests ({handoffs.length})
+              </h2>
+            </div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {handoffs.map((h) => {
+                const caseTitle =
+                  (h.caseId && typeof h.caseId === 'object' ? h.caseId.title : null) ||
+                  'Business Case';
+                const founderName =
+                  (h.founderId && typeof h.founderId === 'object' ? h.founderId.name : null) ||
+                  'Founder';
+                return (
+                  <div
+                    key={h._id}
+                    className="p-4 rounded-2xl bg-white border border-yellow-200 shadow-sm flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="font-black text-sm text-gray-900 truncate">{caseTitle}</p>
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest bg-yellow-100 text-yellow-800 shrink-0">
+                          {String(h.status || 'pending').replace(/_/g, ' ')}
+                        </span>
+                      </div>
+                      <p className="text-xs font-bold text-gray-500">Founder: {founderName}</p>
+                      {h.reason && (
+                        <p className="text-xs font-medium text-gray-600 line-clamp-2">
+                          “{h.reason}”
+                        </p>
+                      )}
+                    </div>
+                    <Link
+                      to={`/coach/handoff/${h._id}`}
+                      className={`${coachBtn} inline-flex items-center justify-center px-3 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-black text-[10px] font-black uppercase tracking-widest`}
+                    >
+                      {h.status === 'pending' ? 'Review & Accept →' : 'Open Handoff →'}
+                    </Link>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {loading ? (
           <LoadingBlock label="Loading caseload" />

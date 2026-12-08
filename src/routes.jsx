@@ -69,6 +69,7 @@ const CoachDomains = React.lazy(() => import("./pages/coach/CoachDomains"));
 const CoachArtifact = React.lazy(() => import("./pages/coach/CoachArtifact"));
 const CoachWorkspace = React.lazy(() => import("./pages/coach/CoachWorkspace"));
 const CoachCaseload = React.lazy(() => import("./pages/coach/CoachCaseload"));
+const CoachHandoffDesk = React.lazy(() => import("./pages/coach/CoachHandoffDesk"));
 
 // Website Builder Page
 const WebsiteBuilder = React.lazy(() => import("./pages/WebsiteBuilder"));
@@ -81,8 +82,9 @@ const RouteLoader = () => (
 
 const ProtectedRoute = ({ children }) => {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <RouteLoader />;
-  if (!user) return <Navigate to="/signin" replace />;
+  if (!user) return <Navigate to="/signin" replace state={{ from: location }} />;
   return children;
 };
 
@@ -550,6 +552,28 @@ const AppRoutes = () => {
           <Route path="workspace" element={<CoachWorkspace />} />
           <Route path="artifacts/:artifactId" element={<CoachArtifact />} />
         </Route>
+
+        {/* Human coach live handoff desk & queue */}
+        <Route
+          path="/coach/handoff/:ticketId"
+          element={
+            <CoachRoute>
+              <MainLayout>
+                <CoachHandoffDesk />
+              </MainLayout>
+            </CoachRoute>
+          }
+        />
+        <Route
+          path="/coach/handoffs"
+          element={
+            <CoachRoute>
+              <MainLayout>
+                <CoachCaseload />
+              </MainLayout>
+            </CoachRoute>
+          }
+        />
 
         {/* Escalation email deep-links (/coach/cases/:caseId[/sessions/:sessionId]) */}
         <Route
