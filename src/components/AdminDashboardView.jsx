@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import api from "../api/axios";
 import { grantComplimentaryAccess } from "../utils/entitlements";
+import AdminCoachesPanel from "./AdminCoachesPanel";
 
 // ── Friendly Error Message Translator ───────────────────────
 const translateFriendlyError = (err) => {
@@ -704,6 +705,19 @@ export default function AdminDashboardView() {
           {isSuperAdmin && (
             <button
               className={`w-full flex items-center gap-4 px-5 py-4 rounded-2xl text-xs font-black uppercase tracking-widest transition-all cursor-pointer ${
+                activePage === "coaches"
+                  ? "bg-yellow-400 text-black shadow-lg shadow-yellow-400/10"
+                  : "text-gray-400 hover:text-white hover:bg-white/5"
+              }`}
+              onClick={() => setActivePage("coaches")}
+            >
+              <Users size={16} /> Human Coaches
+            </button>
+          )}
+
+          {isSuperAdmin && (
+            <button
+              className={`w-full flex items-center gap-4 px-5 py-4 rounded-2xl text-xs font-black uppercase tracking-widest transition-all cursor-pointer ${
                 activePage === "audit-logs"
                   ? "bg-yellow-400 text-black shadow-lg shadow-yellow-400/10"
                   : "text-gray-400 hover:text-white hover:bg-white/5"
@@ -770,6 +784,8 @@ export default function AdminDashboardView() {
         {activePage === "overview" && (
           <OverviewPage stats={stats} setActivePage={setActivePage} />
         )}
+
+        {activePage === "coaches" && isSuperAdmin && <AdminCoachesPanel />}
 
         {/* ── User Directory tab ── */}
         {activePage === "users" && (

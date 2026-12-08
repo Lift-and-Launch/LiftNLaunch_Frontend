@@ -14,6 +14,9 @@ import {
   X,
   LifeBuoy,
   AlertTriangle,
+  Star,
+  UserCheck,
+  Clock,
 } from 'lucide-react';
 import {
   LoadingBlock,
@@ -24,6 +27,7 @@ import {
 import CoachMarkdown from '../../components/coach/CoachMarkdown';
 import { useCoachAiConsent } from '../../components/coach/AiConsent';
 import EscalateCoachModal from '../../components/coach/EscalateCoachModal';
+import { createCoachSocket } from '../../api/coachSocket';
 import { useCoachCaseOptional } from '../../context/CoachCaseContext';
 import Seo from '../../seo/Seo';
 import {
@@ -75,6 +79,21 @@ function upsertSessionInList(list, session) {
 function sessionCapability(session) {
   const cap = session?.capability;
   return cap && cap !== 'general' ? cap : 'general';
+}
+
+function appendUniqueMessage(prev, incoming) {
+  if (!incoming) return prev;
+  const incomingId = incoming._id ? String(incoming._id) : null;
+  if (incomingId && prev.some((m) => String(m._id) === incomingId)) {
+    return prev;
+  }
+  const withoutTmp =
+    incoming.role === 'user'
+      ? prev.filter(
+          (m) => !(String(m._id || '').startsWith('tmp-') && m.content === incoming.content)
+        )
+      : prev;
+  return [...withoutTmp, incoming];
 }
 
 function formatTime(value) {
@@ -191,6 +210,16 @@ export default function CoachChat() {
   const [escalateOpen, setEscalateOpen] = useState(false);
   const [escalateReason, setEscalateReason] = useState('');
   const [escalateError, setEscalateError] = useState('');
+  const [handoff, setHandoff] = useState(null);
+  const [sessionMode, setSessionMode] = useState('ai');
+  const [coachTyping, setCoachTyping] = useState('');
+  const [ratingValue, setRatingValue] = useState(0);
+  const [ratingHover, setRatingHover] = useState(0);
+  const [ratingFeedback, setRatingFeedback] = useState('');
+  const [submittingRating, setSubmittingRating] = useState(false);
+  const [ratingError, setRatingError] = useState('');
+  const socketRef = useRef(null);
+  const typingTimerRef = useRef(null);
 
   const refreshSessionList = useCallback(async () => {
     const sessRes = await coachApi.listSessions(caseId);
@@ -215,12 +244,59 @@ export default function CoachChat() {
 
   const capabilityLocked = Boolean(sessionId);
 
+  const hydrateHandoff = useCallback(
+    async (sid, isActive = () => true) => {
+      if (!caseId || !sid) {
+        if (isActive()) {
+          setHandoff(null);
+          setSessionMode('ai');
+        }
+        return;
+      }
+      try {
+        const res = await coachApi.getSessionHandoff(caseId, sid);
+        if (!isActive()) return;
+        let ticket = res?.data ?? null;
+        if (ticket?.status === 'waiting_user_join') {
+          try {
+            const joinRes = await coachApi.joinSessionHandoff(caseId, sid);
+            if (!isActive()) return;
+            ticket = joinRes?.data?.ticket || joinRes?.data || ticket;
+          } catch (joinErr) {
+            if (!isActive()) return;
+            const parsedJoin = parseCoachError(joinErr, 'Could not join human coach session');
+            if (parsedJoin.status === 410) {
+              setHandoff({ ...ticket, status: 'timed_out' });
+              setSessionMode('ai');
+              return;
+            }
+            setError(parsedJoin);
+          }
+        }
+        setHandoff(ticket);
+        if (ticket?.status === 'pending') {
+          setSessionMode('waiting_human');
+        } else if (ticket?.status === 'claimed' || ticket?.status === 'active') {
+          setSessionMode('human_active');
+        } else {
+          setSessionMode('ai');
+        }
+      } catch {
+        /* non-fatal if handoff not available */
+      }
+    },
+    [caseId]
+  );
+
   // Reset thread when switching cases or deep-linking to a session; cancel in-flight work on remount/nav.
   useEffect(() => {
     const guard = createRequestGuard();
     setSessionId(null);
     setMessages([]);
     setHumanRecord(null);
+    setHandoff(null);
+    setSessionMode('ai');
+    setCoachTyping('');
     setFocusTurnIndex(null);
     setInput('');
     setError(null);
@@ -247,7 +323,9 @@ export default function CoachChat() {
           setSessionId(session._id);
           setMessages(session.messages || []);
           setCapability(sessionCapability(session));
+          if (session.mode) setSessionMode(session.mode);
           setSessions((prev) => upsertSessionInList(prev, session));
+          await hydrateHandoff(session._id, () => !guard.cancelled);
         }
       } catch (err) {
         if (guard.cancelled) return;
@@ -258,7 +336,83 @@ export default function CoachChat() {
     })();
 
     return () => guard.cancel();
-  }, [caseId, targetSessionId]);
+  }, [caseId, targetSessionId, hydrateHandoff]);
+
+  // Socket.IO live session subscription
+  useEffect(() => {
+    if (!caseId || !sessionId) return undefined;
+    const socket = createCoachSocket();
+    socketRef.current = socket;
+
+    const joinRoom = () => {
+      socket.emit('session:join', { caseId, sessionId }, () => {});
+    };
+    if (socket.connected) joinRoom();
+    socket.on('connect', joinRoom);
+
+    socket.on('handoff:accepted', (payload) => {
+      if (payload?.sessionId && payload.sessionId !== sessionId) return;
+      setSessionMode(payload?.mode || 'human_active');
+      setHandoff((prev) => ({
+        ...(prev || {}),
+        _id: payload?.ticketId || prev?._id,
+        status: 'active',
+        claimedByCoachId: payload?.coachId,
+        claimedByName: payload?.coachName,
+      }));
+      setInfo(`${payload?.coachName || 'A human coach'} joined the conversation.`);
+    });
+
+    socket.on('handoff:user_notified', (payload) => {
+      if (payload?.ticketId) {
+        setHandoff((prev) =>
+          prev ? { ...prev, joinDeadlineAt: payload.joinDeadlineAt } : prev
+        );
+      }
+    });
+
+    socket.on('handoff:timed_out', (payload) => {
+      if (payload?.sessionId && payload.sessionId !== sessionId) return;
+      setSessionMode('ai');
+      setHandoff((prev) => (prev ? { ...prev, status: 'timed_out' } : prev));
+    });
+
+    socket.on('handoff:completed', (payload) => {
+      if (payload?.sessionId && payload.sessionId !== sessionId) return;
+      setSessionMode('ai');
+      setCoachTyping('');
+      setHandoff((prev) => ({
+        ...(prev || {}),
+        _id: payload?.ticketId || prev?._id,
+        status: 'completed',
+        ratingRequired: payload?.ratingRequired ?? true,
+        rating: prev?.rating || null,
+      }));
+      setInfo('Human coaching session completed. Please rate your experience below.');
+    });
+
+    socket.on('chat:message', (payload) => {
+      if (payload?.sessionId && payload.sessionId !== sessionId) return;
+      if (payload?.mode) setSessionMode(payload.mode);
+      if (payload?.message) {
+        setMessages((prev) => appendUniqueMessage(prev, payload.message));
+      }
+    });
+
+    socket.on('chat:typing', (payload) => {
+      if (payload?.sessionId && payload.sessionId !== sessionId) return;
+      if (payload?.role === 'human_coach') {
+        setCoachTyping(payload.isTyping ? `${payload.name || 'Coach'} is typing…` : '');
+      }
+    });
+
+    return () => {
+      if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+      socket.emit('session:leave', { sessionId });
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, [caseId, sessionId]);
 
   useEffect(() => {
     if (focusTurnIndex == null) return;
@@ -284,6 +438,9 @@ export default function CoachChat() {
   const startNewChat = () => {
     setSessionId(null);
     setMessages([]);
+    setHandoff(null);
+    setSessionMode('ai');
+    setCoachTyping('');
     setFocusTurnIndex(null);
     setError(null);
     setInfo('');
@@ -296,6 +453,7 @@ export default function CoachChat() {
     const reqId = ++openSessionReqRef.current;
     setError(null);
     setInfo('');
+    setCoachTyping('');
     setFocusTurnIndex(null);
     try {
       const full = await coachApi.getSession(caseId, id);
@@ -304,14 +462,21 @@ export default function CoachChat() {
       setSessionId(session._id);
       setMessages(session.messages || []);
       setCapability(sessionCapability(session));
+      setSessionMode(session.mode || 'ai');
       if (session.title) {
         setSessions((prev) => upsertSessionInList(prev, session));
       }
       if (threadRef.current) threadRef.current.scrollTop = 0;
+      await hydrateHandoff(session._id, () => reqId === openSessionReqRef.current);
     } catch (err) {
       if (reqId !== openSessionReqRef.current) return;
       setError(parseCoachError(err));
     }
+  };
+
+  const emitTyping = (isTyping) => {
+    if (!socketRef.current || !sessionId) return;
+    socketRef.current.emit('chat:typing', { sessionId, isTyping });
   };
 
   const send = async (e) => {
@@ -339,9 +504,12 @@ export default function CoachChat() {
           body.capability = capability;
         }
         const res = await coachApi.chat(caseId, body);
+        emitTyping(false);
         const sid = res.data?.sessionId;
         const session = res.data?.session;
+        const nextMode = res.meta?.mode || session?.mode;
         if (sid) setSessionId(sid);
+        if (nextMode) setSessionMode(nextMode);
         if (session?.capability) setCapability(sessionCapability(session));
         if (session?.messages) {
           const msgs = session.messages;
@@ -354,12 +522,18 @@ export default function CoachChat() {
           }
           setFocusTurnIndex(idx);
           setMessages(msgs);
-        } else if (res.data?.reply) {
+        } else if (res.data?.reply != null) {
           setFocusTurnIndex(turnStart);
           setMessages((prev) => [
             ...prev.filter((m) => !String(m._id).startsWith('tmp-')),
             { role: 'user', content: message },
             { role: 'assistant', content: res.data.reply, _id: `reply-${Date.now()}` },
+          ]);
+        } else if (res.meta?.humanMode) {
+          setFocusTurnIndex(turnStart);
+          setMessages((prev) => [
+            ...prev.filter((m) => !String(m._id).startsWith('tmp-')),
+            { role: 'user', content: message, _id: `user-${Date.now()}` },
           ]);
         }
 
@@ -497,13 +671,26 @@ export default function CoachChat() {
     setError(null);
     try {
       const trimmed = escalateReason.trim();
-      await coachApi.escalateCase(caseId, {
-        reason: trimmed || undefined,
-        sessionId: sessionId || undefined,
-      });
+      if (sessionId) {
+        const res = await coachApi.requestSessionHandoff(caseId, sessionId, {
+          reason: trimmed || undefined,
+        });
+        const ticket = res?.data?.ticket || res?.data || null;
+        if (ticket) setHandoff(ticket);
+        setSessionMode('waiting_human');
+        setInfo(
+          res?.data?.alreadyOpen
+            ? 'A human coach request is already open for this session.'
+            : 'Request sent! Waiting for a human coach to accept.'
+        );
+      } else {
+        await coachApi.escalateCase(caseId, {
+          reason: trimmed || undefined,
+        });
+        setInfo('Request sent. A human coach will follow up on your case.');
+      }
       setEscalateOpen(false);
       setEscalateReason('');
-      setInfo('Request sent. A human coach will follow up on your case.');
       const recRes = await coachApi.getHumanRecord(caseId).catch(() => null);
       if (recRes?.data) {
         setHumanRecord(recRes.data?.record || recRes.data);
@@ -514,6 +701,27 @@ export default function CoachChat() {
       setEscalateError(parsed.message);
     } finally {
       setEscalating(false);
+    }
+  };
+
+  const submitRating = async (e) => {
+    e.preventDefault();
+    if (!handoff?._id || ratingValue < 1 || ratingValue > 5 || submittingRating) return;
+    setSubmittingRating(true);
+    setRatingError('');
+    try {
+      const res = await coachApi.submitHandoffRating(caseId, handoff._id, {
+        rating: ratingValue,
+        feedback: ratingFeedback.trim() || undefined,
+      });
+      setHandoff((prev) =>
+        prev ? { ...prev, rating: res?.data || { rating: ratingValue, feedback: ratingFeedback.trim() } } : prev
+      );
+      setInfo('Thank you for rating your coaching session!');
+    } catch (err) {
+      setRatingError(parseCoachError(err, 'Could not submit rating').message);
+    } finally {
+      setSubmittingRating(false);
     }
   };
 
@@ -819,6 +1027,36 @@ export default function CoachChat() {
                       </div>
                     </div>
                   )}
+                  {(sessionMode === 'waiting_human' || handoff?.status === 'pending') && (
+                    <div className="rounded-2xl border border-yellow-200 bg-yellow-50 px-4 py-3 text-yellow-950 flex items-center gap-2.5 shadow-sm">
+                      <Clock size={16} className="text-yellow-700 shrink-0" />
+                      <p className="text-xs font-bold">
+                        Waiting for a human coach to accept...
+                      </p>
+                    </div>
+                  )}
+                  {(sessionMode === 'human_active' ||
+                    handoff?.status === 'claimed' ||
+                    handoff?.status === 'active') && (
+                    <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-950 flex items-center gap-2.5 shadow-sm">
+                      <UserCheck size={16} className="text-emerald-700 shrink-0" />
+                      <p className="text-xs font-bold">
+                        Chatting live with{' '}
+                        {handoff?.claimedByName ||
+                          handoff?.claimedByCoachId?.name ||
+                          'Human Coach'}{' '}
+                        (AI paused)
+                      </p>
+                    </div>
+                  )}
+                  {handoff?.status === 'timed_out' && (
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-950 flex items-center gap-2.5 shadow-sm">
+                      <AlertTriangle size={16} className="text-amber-600 shrink-0" />
+                      <p className="text-xs font-bold">
+                        5-minute join window expired — you can continue with AI or request a coach again.
+                      </p>
+                    </div>
+                  )}
                   <ErrorBox error={error} onDismiss={() => setError(null)} />
                   {info && (
                     <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-2xl px-4 py-2.5 animate-[fadeIn_0.25s_ease-out]">
@@ -857,8 +1095,24 @@ export default function CoachChat() {
 
                   {messages.map((m, index) => {
                     const isUser = m.role === 'user';
+                    const isHumanCoach = m.role === 'human_coach';
+                    const isSystem = m.role === 'system';
                     const isTurnStart = focusTurnIndex != null && index === focusTurnIndex;
                     const body = m.content || m.text || '';
+
+                    if (isSystem) {
+                      return (
+                        <div
+                          key={m._id || `sys-${index}`}
+                          className="flex justify-center py-1"
+                        >
+                          <span className="px-3 py-1 rounded-full bg-gray-100 text-[11px] font-bold text-gray-500">
+                            {body}
+                          </span>
+                        </div>
+                      );
+                    }
+
                     return (
                       <div
                         key={m._id || `${m.role}-${index}-${String(body).slice(0, 12)}`}
@@ -866,21 +1120,34 @@ export default function CoachChat() {
                         className={`flex gap-2.5 ${isUser ? 'justify-end' : 'justify-start'} animate-[fadeInUp_0.28s_ease-out]`}
                       >
                         {!isUser && (
-                          <div className="w-8 h-8 rounded-xl bg-gray-900 text-yellow-400 flex items-center justify-center shrink-0 mt-1">
-                            <Bot size={14} />
+                          <div
+                            className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-1 ${
+                              isHumanCoach
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-gray-900 text-yellow-400'
+                            }`}
+                          >
+                            {isHumanCoach ? <UserCheck size={14} /> : <Bot size={14} />}
                           </div>
                         )}
                         <div className={`max-w-[min(100%,520px)] ${isUser ? 'items-end' : 'items-start'} flex flex-col gap-1.5`}>
+                          {isHumanCoach && (
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-black uppercase tracking-widest text-emerald-700">
+                              Human Coach{m.senderName ? ` · ${m.senderName}` : ''}
+                            </span>
+                          )}
                           <div
                             className={`rounded-3xl px-4 py-3 text-[13.5px] leading-relaxed font-medium ${
                               isUser
                                 ? 'bg-gray-900 text-white rounded-br-md shadow-lg shadow-gray-900/15 whitespace-pre-wrap'
+                                : isHumanCoach
+                                ? 'bg-emerald-50/70 text-gray-900 border border-emerald-200 rounded-bl-md shadow-sm'
                                 : 'bg-white text-gray-800 border border-gray-100 rounded-bl-md shadow-sm'
                             }`}
                           >
                             {isUser ? body : <CoachMarkdown>{body}</CoachMarkdown>}
                           </div>
-                          {!isUser && m._id && !String(m._id).startsWith('reply-') && !String(m._id).startsWith('tmp-') && (
+                          {!isUser && !isHumanCoach && m._id && !String(m._id).startsWith('reply-') && !String(m._id).startsWith('tmp-') && (
                             <button
                               type="button"
                               onClick={() => saveInsight(m._id)}
@@ -907,7 +1174,13 @@ export default function CoachChat() {
                     );
                   })}
 
-                  {sending && (
+                  {coachTyping && (
+                    <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 px-2">
+                      <UserCheck size={13} /> {coachTyping}
+                    </div>
+                  )}
+
+                  {sending && sessionMode !== 'human_active' && sessionMode !== 'waiting_human' && (
                     <div
                       ref={focusTurnIndex == null ? latestTurnRef : undefined}
                       className="flex gap-2.5 items-start animate-[fadeIn_0.2s_ease-out]"
@@ -926,6 +1199,65 @@ export default function CoachChat() {
                       </div>
                     </div>
                   )}
+
+                  {handoff?.status === 'completed' && !handoff?.rating && (
+                    <form
+                      onSubmit={submitRating}
+                      className="rounded-3xl border border-yellow-200 bg-yellow-50/70 p-5 space-y-4 shadow-sm"
+                    >
+                      <div>
+                        <p className="text-[10px] font-black uppercase tracking-widest text-yellow-700">
+                          Session completed
+                        </p>
+                        <h3 className="text-sm font-black text-gray-900 mt-0.5">
+                          Rate your human coach
+                        </h3>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {[1, 2, 3, 4, 5].map((star) => {
+                          const active = (ratingHover || ratingValue) >= star;
+                          return (
+                            <button
+                              key={star}
+                              type="button"
+                              onMouseEnter={() => setRatingHover(star)}
+                              onMouseLeave={() => setRatingHover(0)}
+                              onClick={() => setRatingValue(star)}
+                              aria-label={`Rate ${star} star${star > 1 ? 's' : ''}`}
+                              className={`${coachBtn} p-1.5 rounded-xl`}
+                            >
+                              <Star
+                                size={22}
+                                className={
+                                  active
+                                    ? 'text-yellow-500 fill-yellow-400'
+                                    : 'text-gray-300'
+                                }
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={ratingFeedback}
+                        onChange={(e) => setRatingFeedback(e.target.value)}
+                        placeholder="Share optional feedback about your coaching session…"
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-yellow-200 bg-white text-sm font-medium text-gray-900 outline-none focus:border-yellow-400 resize-none"
+                      />
+                      {ratingError && (
+                        <p className="text-xs font-bold text-red-600">{ratingError}</p>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={submittingRating || ratingValue < 1}
+                        className={`${coachBtn} inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-black text-xs font-black uppercase tracking-widest`}
+                      >
+                        {submittingRating && <Loader2 className="animate-spin" size={14} />}
+                        Submit rating
+                      </button>
+                    </form>
+                  )}
                 </div>
 
                 {/* Composer */}
@@ -942,6 +1274,9 @@ export default function CoachChat() {
                         setInput(e.target.value);
                         e.target.style.height = 'auto';
                         e.target.style.height = `${Math.min(e.target.scrollHeight, 96)}px`;
+                        emitTyping(Boolean(e.target.value.trim()));
+                        if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+                        typingTimerRef.current = window.setTimeout(() => emitTyping(false), 1800);
                       }}
                       onKeyDown={onComposerKeyDown}
                       placeholder="Write a message… (Enter to send)"
