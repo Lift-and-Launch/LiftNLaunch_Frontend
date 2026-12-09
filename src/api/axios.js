@@ -25,7 +25,7 @@ const readStoredUser = () => {
     if (raw) {
       const user = JSON.parse(raw);
       if (user?.token) {
-        if (isSuperAdmin(user.role) && !user.adminOtpVerified) {
+        if (user.otpRequired || (isSuperAdmin(user.role) && !user.adminOtpVerified)) {
           return null;
         }
         return user;
@@ -59,17 +59,25 @@ api.interceptors.response.use(
     const message = String(data?.message || '').toLowerCase();
     const path = window.location.pathname || '';
     const url = error.config?.url || '';
-    const onOtpPage = path.startsWith('/admin/verify-otp');
-    const hasPendingOtp = Boolean(readPendingOtpSession());
+    const onOtpPage = path.startsWith('/admin/verify-otp') || path.startsWith('/verify-otp');
+    const pendingSession = readPendingOtpSession();
+    const hasPendingOtp = Boolean(pendingSession);
     const skipAuthRedirect =
       url.includes('/auth/signin') ||
       url.includes('/auth/signup') ||
+      url.includes('/auth/otp') ||
+      url.includes('/auth/forgot-password') ||
+      url.includes('/auth/verify-reset-code') ||
+      url.includes('/auth/reset-password') ||
       url.includes('/admin/auth/otp') ||
       url.includes('/auth/me');
 
     if (status === 403 && data?.otpRequired) {
-      if (!onOtpPage) {
-        window.location.href = '/admin/verify-otp';
+      const targetOtpPath = isSuperAdmin(pendingSession?.role)
+        ? '/admin/verify-otp'
+        : '/verify-otp';
+      if (!path.startsWith(targetOtpPath)) {
+        window.location.href = targetOtpPath;
       }
       return Promise.reject(error);
     }

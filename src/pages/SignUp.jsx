@@ -20,9 +20,12 @@ export default function SignUp() {
   const postAuthPath = location.state?.from?.pathname || '/pricing';
 
   useEffect(() => {
-    if (user) {
-      navigate(postAuthPath, { replace: true });
+    if (!user) return;
+    if (user.otpRequired) {
+      navigate('/verify-otp', { replace: true, state: { from: { pathname: postAuthPath } } });
+      return;
     }
+    navigate(postAuthPath, { replace: true });
   }, [user, navigate, postAuthPath]);
 
   const handleChange = (e) => {
@@ -52,6 +55,13 @@ export default function SignUp() {
       );
 
       if (result.success) {
+        if (result.otpRequired) {
+          navigate('/verify-otp', {
+            replace: true,
+            state: { from: { pathname: postAuthPath } },
+          });
+          return;
+        }
         alert(result.message || "Account created successfully! Please sign in.");
         navigate('/signin', {
           state: {

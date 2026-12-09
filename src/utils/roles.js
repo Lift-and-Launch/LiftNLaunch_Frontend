@@ -18,9 +18,13 @@ export function canDeleteCoachCase(user) {
 
 export const USER_STORAGE_KEY = 'neighborhood_user';
 export const ADMIN_OTP_SESSION_KEY = 'neighborhood_admin_otp_pending';
+export const OTP_SESSION_KEY = ADMIN_OTP_SESSION_KEY;
 
 export const isPendingAdminSession = (user) =>
   Boolean(user && isSuperAdmin(user.role) && !user.adminOtpVerified);
+
+export const isPendingOtpSession = (user) =>
+  Boolean(user && (user.otpRequired === true || isPendingAdminSession(user)));
 
 export const readPendingOtpSession = () => {
   try {
@@ -34,6 +38,9 @@ export const readPendingOtpSession = () => {
 
 export const hasPendingAdminOtp = (user) =>
   isPendingAdminSession(user) || isPendingAdminSession(readPendingOtpSession());
+
+export const hasPendingOtp = (user) =>
+  isPendingOtpSession(user) || isPendingOtpSession(readPendingOtpSession());
 
 /** Parse POST /admin/auth/otp/request response (payload nested under `data`). */
 export const parseOtpRequestPayload = (responseData) =>

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { hasPendingAdminOtp } from '../utils/roles';
+import { hasPendingAdminOtp, hasPendingOtp, isSuperAdmin } from '../utils/roles';
 
 export default function SignIn() {
   const navigate = useNavigate();
@@ -29,8 +29,18 @@ export default function SignIn() {
       return;
     }
 
+    if (hasPendingOtp(user)) {
+      navigate('/verify-otp', { replace: true, state: { from } });
+      return;
+    }
+
     if (user.role === 'superadmin' && user.adminOtpVerified) {
       navigate(from !== '/dashboard' ? from : '/admin/dashboard', { replace: true });
+      return;
+    }
+
+    if (user.role === 'coach') {
+      navigate(from !== '/dashboard' ? from : '/dashboard/coach/caseload', { replace: true });
       return;
     }
 
@@ -55,7 +65,10 @@ export default function SignIn() {
     }
 
     if (result.otpRequired) {
-      navigate('/admin/verify-otp', { replace: true });
+      navigate(isSuperAdmin(result.role) ? '/admin/verify-otp' : '/verify-otp', {
+        replace: true,
+        state: { from },
+      });
     }
 
     setLoading(false);
@@ -116,7 +129,9 @@ export default function SignIn() {
                 <input type="checkbox" className="w-4 h-4 rounded text-yellow-400 focus:ring-yellow-400" />
                 Remember me
               </label>
-              <a href="#" className="font-bold text-yellow-600 hover:text-yellow-700">Forgot password?</a>
+              <Link to="/forgot-password" className="font-bold text-yellow-600 hover:text-yellow-700">
+                Forgot password?
+              </Link>
             </div>
 
             <button
