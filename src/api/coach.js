@@ -232,6 +232,10 @@ export const coachApi = {
   createCoach: (body) => api.post('/coach/admin/coaches', body).then(unwrap),
   setCoachStatus: (coachId, status) =>
     api.patch(`/coach/admin/coaches/${coachId}/status`, { status }).then(unwrap),
+  removeHumanCoach: (coachId, deleteAccount = false) =>
+    api
+      .delete(`/coach/admin/coaches/${coachId}${deleteAccount ? '?deleteAccount=true' : ''}`)
+      .then(unwrap),
   getCoachRatingsChart: () => api.get('/coach/admin/coach-ratings').then(unwrap),
 };
 

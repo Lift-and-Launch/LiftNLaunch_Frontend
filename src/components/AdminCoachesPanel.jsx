@@ -7,8 +7,10 @@ import {
   PlusCircle,
   Power,
   Star,
+  Trash2,
   UserCheck,
   Users,
+  X,
 } from 'lucide-react';
 import { coachApi, parseCoachError } from '../api/coach';
 
@@ -22,6 +24,9 @@ export default function AdminCoachesPanel() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [form, setForm] = useState({ email: '', name: '', password: '' });
+  const [removeTarget, setRemoveTarget] = useState(null);
+  const [deleteAccount, setDeleteAccount] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -85,6 +90,35 @@ export default function AdminCoachesPanel() {
       setError(parseCoachError(err, 'Could not update coach status').message);
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const openRemoveModal = (coach) => {
+    setDeleteAccount(false);
+    setRemoveTarget(coach);
+  };
+
+  const confirmRemoveCoach = async () => {
+    const id = removeTarget?._id || removeTarget?.coachId;
+    if (!id || removing) return;
+    setRemoving(true);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await coachApi.removeHumanCoach(id, deleteAccount);
+      const removed = res?.data;
+      setSuccess(
+        removed?.accountDeleted
+          ? `Coach ${removed.email || ''} permanently deleted.`
+          : `${removed?.name || removeTarget?.name || 'Coach'} removed from human coaches (user account kept active).`
+      );
+      setRemoveTarget(null);
+      setDeleteAccount(false);
+      await loadAll();
+    } catch (err) {
+      setError(parseCoachError(err, 'Could not remove coach').message);
+    } finally {
+      setRemoving(false);
     }
   };
 
@@ -280,6 +314,15 @@ export default function AdminCoachesPanel() {
                       )}
                       {isInactive ? 'Activate' : 'Deactivate'}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => openRemoveModal(c)}
+                      disabled={busyId === id || removing}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[10px] font-black uppercase tracking-widest text-rose-700 cursor-pointer disabled:opacity-50"
+                    >
+                      <Trash2 size={12} />
+                      Remove
+                    </button>
                   </div>
                 </div>
               );
@@ -390,6 +433,76 @@ export default function AdminCoachesPanel() {
           )}
         </div>
       </section>
+
+      {removeTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !removing) setRemoveTarget(null);
+          }}
+        >
+          <div className="w-full max-w-md bg-white rounded-3xl p-7 shadow-2xl border border-gray-100 space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-widest text-rose-600">
+                  Remove Human Coach
+                </p>
+                <h3 className="text-xl font-black text-gray-900 mt-1">
+                  {removeTarget.name || removeTarget.email}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={removing}
+                onClick={() => setRemoveTarget(null)}
+                className="p-2 rounded-xl text-gray-400 hover:bg-gray-100 cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <p className="text-sm font-medium text-gray-600 leading-relaxed">
+              This removes the coach from the Human Coaches pool (freeing 1 of the 5 slots) and
+              demotes their role back to <span className="font-bold text-gray-900">user</span>{' '}
+              while keeping their account active.
+            </p>
+
+            <label className="flex items-start gap-3 p-3.5 rounded-2xl border border-rose-100 bg-rose-50/50 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={deleteAccount}
+                disabled={removing}
+                onChange={(e) => setDeleteAccount(e.target.checked)}
+                className="mt-0.5 w-4 h-4 rounded accent-rose-600"
+              />
+              <span className="text-xs font-bold text-rose-800">
+                Also permanently delete user account (cannot be undone)
+              </span>
+            </label>
+
+            <div className="flex flex-wrap gap-3 pt-1">
+              <button
+                type="button"
+                onClick={confirmRemoveCoach}
+                disabled={removing}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase tracking-widest cursor-pointer disabled:opacity-50"
+              >
+                {removing ? <Loader2 className="animate-spin" size={14} /> : <Trash2 size={14} />}
+                {removing ? 'Removing…' : deleteAccount ? 'Delete Account' : 'Remove Coach'}
+              </button>
+              <button
+                type="button"
+                disabled={removing}
+                onClick={() => setRemoveTarget(null)}
+                className="px-5 py-3 rounded-xl border border-gray-200 text-xs font-black uppercase tracking-widest text-gray-600 hover:bg-gray-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

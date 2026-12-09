@@ -3,7 +3,7 @@ import React, { Suspense } from "react";
 import { Routes, Route, Navigate, useLocation, useParams, Link } from "react-router-dom";
 import MainLayout from "./layouts/MainLayout";
 import { useAuth } from "./context/AuthContext";
-import { isCoachRole, isSuperAdmin, isPendingAdminSession } from "./utils/roles";
+import { isCoachRole, isSuperAdmin, isPendingAdminSession, isPendingOtpSession } from "./utils/roles";
 import { PRICING_RETURN_KEY } from "./utils/pricingNavigation";
 import {
   canAccessPremiumFeatures,
@@ -27,6 +27,9 @@ const PrivacyPolicy = React.lazy(() => import("./pages/PrivacyPolicy"));
 const TermsOfService = React.lazy(() => import("./pages/TermsOfService"));
 const SignIn = React.lazy(() => import("./pages/SignIn"));
 const SignUp = React.lazy(() => import("./pages/SignUp"));
+const VerifyOtp = React.lazy(() => import("./pages/VerifyOtp"));
+const ForgotPassword = React.lazy(() => import("./pages/ForgotPassword"));
+const ResetPassword = React.lazy(() => import("./pages/ResetPassword"));
 const Dashboard = React.lazy(() => import("./pages/Dashboard"));
 const Process = React.lazy(() => import("./pages/Process"));
 const Agency = React.lazy(() => import("./pages/Agency"));
@@ -85,6 +88,12 @@ const ProtectedRoute = ({ children }) => {
   const location = useLocation();
   if (loading) return <RouteLoader />;
   if (!user) return <Navigate to="/signin" replace state={{ from: location }} />;
+  if (isPendingAdminSession(user)) {
+    return <Navigate to="/admin/verify-otp" replace state={{ from: location }} />;
+  }
+  if (isPendingOtpSession(user)) {
+    return <Navigate to="/verify-otp" replace state={{ from: location }} />;
+  }
   return children;
 };
 
@@ -94,6 +103,12 @@ const PremiumRoute = ({ children }) => {
   const location = useLocation();
   if (loading) return <RouteLoader />;
   if (!user) return <Navigate to="/signin" replace state={{ from: location }} />;
+  if (isPendingAdminSession(user)) {
+    return <Navigate to="/admin/verify-otp" replace state={{ from: location }} />;
+  }
+  if (isPendingOtpSession(user)) {
+    return <Navigate to="/verify-otp" replace state={{ from: location }} />;
+  }
 
   const redirect = premiumAccessRedirect(user);
   if (redirect === "/pricing") {
@@ -123,8 +138,15 @@ const PriceGatedRoute = ({ children }) => (
 
 const ApprovedRoute = ({ children }) => {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <RouteLoader />;
-  if (!user) return <Navigate to="/signin" replace />;
+  if (!user) return <Navigate to="/signin" replace state={{ from: location }} />;
+  if (isPendingAdminSession(user)) {
+    return <Navigate to="/admin/verify-otp" replace state={{ from: location }} />;
+  }
+  if (isPendingOtpSession(user)) {
+    return <Navigate to="/verify-otp" replace state={{ from: location }} />;
+  }
   if (isCoachRole(user.role) || isSuperAdmin(user.role)) return children;
   if (!hasActiveSubscription(user)) {
     const returnTo =
@@ -170,6 +192,9 @@ const CoachRoute = ({ children }) => {
   if (!user) return <Navigate to="/signin" replace state={{ from: location }} />;
   if (isPendingAdminSession(user)) {
     return <Navigate to="/admin/verify-otp" replace state={{ from: location }} />;
+  }
+  if (isPendingOtpSession(user)) {
+    return <Navigate to="/verify-otp" replace state={{ from: location }} />;
   }
   if (!isCoachRole(user.role)) {
     return (
@@ -368,6 +393,9 @@ const AppRoutes = () => {
         {/* Auth Routes */}
         <Route path="/signin" element={<SignIn />} />
         <Route path="/signup" element={<SignUp />} />
+        <Route path="/verify-otp" element={<VerifyOtp />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
 
         {/* Protected Dashboard Routes */}
         <Route

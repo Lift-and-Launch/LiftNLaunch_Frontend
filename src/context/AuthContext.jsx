@@ -4,7 +4,9 @@ import api from '../api/axios';
 import {
   isSuperAdmin,
   isPendingAdminSession,
+  isPendingOtpSession,
   hasPendingAdminOtp,
+  hasPendingOtp,
   parseOtpRequestPayload,
   USER_STORAGE_KEY,
   ADMIN_OTP_SESSION_KEY,
@@ -115,7 +117,7 @@ export const AuthProvider = ({ children }) => {
 
   const restorePendingOtp = useCallback(() => {
     const pending = readPendingOtpSession();
-    if (pending && isPendingAdminSession(pending)) {
+    if (pending && isPendingOtpSession(pending)) {
       setUser(pending);
       return true;
     }
@@ -125,7 +127,7 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     const checkAuth = async () => {
       const pending = readPendingOtpSession();
-      if (pending && isPendingAdminSession(pending)) {
+      if (pending && isPendingOtpSession(pending)) {
         setUser(pending);
         setLoading(false);
         return;
@@ -140,7 +142,7 @@ export const AuthProvider = ({ children }) => {
       try {
         const userData = JSON.parse(savedUser);
 
-        if (isPendingAdminSession(userData)) {
+        if (isPendingOtpSession(userData)) {
           clearAllSessions();
           setLoading(false);
           return;
@@ -176,7 +178,7 @@ export const AuthProvider = ({ children }) => {
       const data = response.data;
       const role = data.user?.role;
 
-      // Backend feat/admin-otp: only superadmin sign-in returns otpRequired + pending JWT
+      // All roles (user, coach, superadmin) may return otpRequired + pending JWT
       if (data.otpRequired) {
         const userData = buildSession(data, {
           otpRequired: true,
@@ -184,29 +186,30 @@ export const AuthProvider = ({ children }) => {
           challengeId: data.challengeId ? String(data.challengeId) : null,
         });
         if (import.meta.env.DEV && data.devOtp) {
-          console.info('[admin otp][dev only]', data.devOtp);
+          console.info('[otp][dev only]', data.devOtp);
         }
         setUser(userData);
         persistPendingOtpSession(userData);
 
         if (!userData.challengeId && userData.token) {
           try {
-            const otpRes = await api.post('/admin/auth/otp/request', {});
+            const reqPath = isSuperAdmin(role) ? '/admin/auth/otp/request' : '/auth/otp/request';
+            const otpRes = await api.post(reqPath, {});
             const otpPayload = parseOtpRequestPayload(otpRes.data);
             if (otpPayload?.challengeId) {
               userData.challengeId = String(otpPayload.challengeId);
               if (import.meta.env.DEV && otpPayload.devOtp) {
-                console.info('[admin otp][dev only]', otpPayload.devOtp);
+                console.info('[otp][dev only]', otpPayload.devOtp);
               }
               setUser({ ...userData });
               persistPendingOtpSession(userData);
             }
           } catch (otpError) {
-            console.error('Admin OTP request failed:', otpError);
+            console.error('OTP request failed:', otpError);
           }
         }
 
-        return { success: true, otpRequired: true };
+        return { success: true, otpRequired: true, role };
       }
 
       if (isSuperAdmin(role)) {
@@ -235,10 +238,10 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const verifyAdminOtp = async (code) => {
+  const verifyOtpChallenge = async (endpoint, code) => {
     const stored = user || readPendingOtpSession();
     if (!stored?.token || !stored?.challengeId) {
-      return { success: false, message: 'No admin verification is pending. Sign in again.' };
+      return { success: false, message: 'No verification is pending. Sign in again.' };
     }
 
     const normalized = String(code || '').replace(/\D/g, '');
@@ -247,7 +250,7 @@ export const AuthProvider = ({ children }) => {
     }
 
     try {
-      const response = await api.post('/admin/auth/otp/verify', {
+      const response = await api.post(endpoint, {
         challengeId: stored.challengeId,
         code: normalized,
       });
@@ -278,9 +281,10 @@ export const AuthProvider = ({ children }) => {
           console.warn('Could not refresh profile after OTP verify:', meError);
         }
 
+        userData = await mergeEntitlementsOntoUser(userData);
         setUser(userData);
         persistVerifiedSession(userData);
-        return { success: true };
+        return { success: true, user: userData };
       }
 
       return { success: false, message: data.message || 'Invalid verification code' };
@@ -292,14 +296,14 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const resendAdminOtp = async () => {
+  const resendOtpChallenge = async (endpoint) => {
     const stored = user || readPendingOtpSession();
     if (!stored?.token) {
-      return { success: false, message: 'No admin verification is pending. Sign in again.' };
+      return { success: false, message: 'No verification is pending. Sign in again.' };
     }
 
     try {
-      const response = await api.post('/admin/auth/otp/request', {});
+      const response = await api.post(endpoint, {});
       const payload = parseOtpRequestPayload(response.data);
 
       if (payload?.challengeId) {
@@ -310,7 +314,7 @@ export const AuthProvider = ({ children }) => {
           adminOtpVerified: false,
         };
         if (import.meta.env.DEV && payload.devOtp) {
-          console.info('[admin otp][dev only]', payload.devOtp);
+          console.info('[otp][dev only]', payload.devOtp);
         }
         setUser(updated);
         persistPendingOtpSession(updated);
@@ -326,6 +330,11 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  const verifyAdminOtp = (code) => verifyOtpChallenge('/admin/auth/otp/verify', code);
+  const resendAdminOtp = () => resendOtpChallenge('/admin/auth/otp/request');
+  const verifyEmailOtp = (code) => verifyOtpChallenge('/auth/otp/verify', code);
+  const resendEmailOtp = () => resendOtpChallenge('/auth/otp/request');
+
   const register = async (name, email, password, confirmPassword) => {
     try {
       const response = await api.post('/auth/signup', {
@@ -334,10 +343,26 @@ export const AuthProvider = ({ children }) => {
         password,
         confirmPassword,
       });
-      if (response.data.success) {
-        return { success: true, message: response.data.message };
+      const data = response.data;
+      if (data.success) {
+        if (data.otpRequired && data.token) {
+          const userData = buildSession(data, {
+            otpRequired: true,
+            adminOtpVerified: false,
+            challengeId: data.challengeId ? String(data.challengeId) : null,
+          });
+          setUser(userData);
+          persistPendingOtpSession(userData);
+          return {
+            success: true,
+            otpRequired: true,
+            role: userData.role,
+            message: data.message,
+          };
+        }
+        return { success: true, message: data.message };
       }
-      return { success: false, message: response.data.message };
+      return { success: false, message: data.message };
     } catch (error) {
       console.error('Signup error:', error);
       return { success: false, message: error.response?.data?.message || 'Signup failed' };
@@ -362,7 +387,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const refreshUser = async () => {
-    if (isPendingAdminSession(user)) return null;
+    if (isPendingOtpSession(user)) return null;
 
     try {
       const response = await api.get('/auth/me');
@@ -393,6 +418,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const needsAdminOtp = hasPendingAdminOtp(user);
+  const needsEmailOtp = hasPendingOtp(user);
 
   return (
     <AuthContext.Provider
@@ -405,8 +431,11 @@ export const AuthProvider = ({ children }) => {
         refreshUser,
         loading,
         needsAdminOtp,
+        needsEmailOtp,
         verifyAdminOtp,
         resendAdminOtp,
+        verifyEmailOtp,
+        resendEmailOtp,
         cancelAdminOtp,
         restorePendingOtp,
       }}
