@@ -217,14 +217,15 @@ export default function Pricing() {
 
           <div className="text-center mb-6 md:mb-8">
             <p className="text-xs font-semibold text-yellow-600 uppercase tracking-wide mb-1">
-              LaunchVault · Coach · Bundles
+              LaunchVault · Venture Navigator · Bundles
             </p>
             <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold text-gray-900 mb-1.5">
               Choose Your Plan
             </h1>
             <p className="text-gray-600 text-sm md:text-base max-w-xl mx-auto">
-              Start with a {TRIAL_PERIOD_DAYS}-day LaunchVault Starter trial, pick Coach-only, or save
-              with a Bundle. Card on file at checkout · 1.5% Connect fee.
+              Start with a {TRIAL_PERIOD_DAYS}-day LaunchVault Starter trial, pick Venture
+              Navigator on its own, or get both in a Bundle. Card on file at checkout · 1.5%
+              Connect fee.
             </p>
             <div className="mt-5 inline-flex flex-wrap justify-center p-1 rounded-xl bg-gray-100 border border-gray-200 gap-1">
               {CATEGORY_TABS.map((tab) => {
