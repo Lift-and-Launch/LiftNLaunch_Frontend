@@ -300,21 +300,8 @@ export default function Pricing() {
                           .filter(Boolean)
                           .join(" ")}
                       >
-                        {tier.isPopular && (
-                          <div className="absolute -top-3 left-1/2 -translate-x-1/2 z-30">
-                            <span className="bg-yellow-400 text-black text-[11px] font-semibold px-4 py-1.5 rounded-full shadow-md whitespace-nowrap">
-                              Most popular
-                            </span>
-                          </div>
-                        )}
                         {showTrialBadge && (
-                          <div
-                            className={`absolute z-20 ${
-                              tier.isPopular
-                                ? "top-3 right-3"
-                                : "-top-3 left-1/2 -translate-x-1/2"
-                            }`}
-                          >
+                          <div className="absolute z-20 -top-3 left-1/2 -translate-x-1/2">
                             <span className="bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold px-3 py-1 rounded-full whitespace-nowrap">
                               {TRIAL_PERIOD_DAYS}-day free trial
                             </span>

@@ -52,7 +52,6 @@ export const SAAS_PRICING_TIERS = [
       "15-day free trial (first time)",
       "1 campaign · 1,000 visits / month",
       "CSV export",
-      "Business Coach included",
       "1.5% Connect platform fee",
     ],
   },
@@ -73,7 +72,6 @@ export const SAAS_PRICING_TIERS = [
       "A/B testing",
       "CRM tools + branding options",
       "Priority support",
-      "Business Coach included",
     ],
   },
   {
@@ -92,7 +90,6 @@ export const SAAS_PRICING_TIERS = [
       "Unlimited campaigns · 50,000 visits / month",
       "Everything in Growth",
       "Integrations, white-label, team access",
-      "Business Coach included",
     ],
   },
 ];
@@ -102,14 +99,14 @@ export const COACH_PRICING_TIERS = [
     id: "coach_starter",
     family: "coach",
     familyLabel: "AI Business Coach",
-    name: "Coach Starter",
+    name: "Starter",
     price: "$49",
     priceAmount: 49,
     period: "month",
     isPopular: false,
     isFeatured: false,
     trialEligible: false,
-    paidCta: "Subscribe to Coach Starter",
+    paidCta: "Subscribe to Starter",
     features: [
       "AI Business Coach & Strategy Guidance",
       "Diagnosis & business validation tools",
@@ -121,16 +118,16 @@ export const COACH_PRICING_TIERS = [
     id: "coach_growth",
     family: "coach",
     familyLabel: "AI Business Coach",
-    name: "Coach Growth",
+    name: "Growth",
     price: "$129",
     priceAmount: 129,
     period: "month",
-    isPopular: true,
+    isPopular: false,
     isFeatured: true,
     trialEligible: false,
-    paidCta: "Subscribe to Coach Growth",
+    paidCta: "Subscribe to Growth",
     features: [
-      "Everything in Coach Starter",
+      "Everything in Starter",
       "Advanced multi-channel validation",
       "Detailed market analysis & competitor tracking",
       "Priority coaching support",
@@ -140,19 +137,18 @@ export const COACH_PRICING_TIERS = [
     id: "coach_pro_elite",
     family: "coach",
     familyLabel: "AI Business Coach",
-    name: "Coach Pro Elite",
+    name: "Pro Elite",
     price: "$349",
     priceAmount: 349,
     period: "month",
     isPopular: false,
     isFeatured: false,
     trialEligible: false,
-    paidCta: "Subscribe to Coach Pro Elite",
+    paidCta: "Subscribe to Pro Elite",
     features: [
-      "Everything in Coach Growth",
+      "Everything in Growth",
       "Deep executive validation & strategic reviews",
-      "Human coach escalation path",
-      "VIP priority support & dedicated sessions",
+      "VIP priority support",
     ],
   },
 ];
@@ -209,7 +205,7 @@ export const PRICING_FAMILIES = [
   {
     id: "launchvault",
     label: "LaunchVault",
-    description: "Campaigns, landing pages, visits & Business Coach",
+    description: "Campaigns, landing pages, visits & marketing tools",
   },
   {
     id: "coach",
@@ -301,17 +297,39 @@ export async function fetchSubscriptionPlans() {
       ? res.data.addOns
       : [];
 
+  const launchVaultCoreIds = new Set(["starter", "growth", "pro_elite"]);
   const tiers = ALL_PRICING_TIERS.map((fallback) => {
     const api = byId[fallback.id];
     if (!api) return { ...fallback };
+    const rawFeatures = api.features?.length ? api.features : fallback.features;
+    let features = rawFeatures;
+    if (launchVaultCoreIds.has(fallback.id)) {
+      features = rawFeatures.filter((f) => !/business coach included/i.test(String(f)));
+    } else if (fallback.family === "coach") {
+      features = rawFeatures
+        .filter((f) => !/human coach escalation path/i.test(String(f)))
+        .map((f) => {
+          const text = String(f);
+          if (/everything in coach starter/i.test(text)) return "Everything in Starter";
+          if (/everything in coach growth/i.test(text)) return "Everything in Growth";
+          if (/vip priority support\s*&\s*dedicated sessions/i.test(text)) {
+            return "VIP priority support";
+          }
+          return f;
+        });
+    }
+    const name =
+      fallback.family === "coach" && api.name
+        ? String(api.name).replace(/^Coach\s+/i, "")
+        : api.name || fallback.name;
     return {
       ...fallback,
-      name: api.name || fallback.name,
+      name,
       price: api.price || fallback.price,
       priceAmount:
         typeof api.priceAmount === "number" ? api.priceAmount : fallback.priceAmount,
       period: api.period || fallback.period,
-      features: api.features?.length ? api.features : fallback.features,
+      features,
       trialEligible:
         typeof api.trialEligible === "boolean"
           ? api.trialEligible
