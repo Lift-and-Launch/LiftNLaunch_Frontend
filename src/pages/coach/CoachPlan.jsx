@@ -7,6 +7,7 @@ import { canApproveCoachPlan } from '../../utils/roles';
 import {
   LoadingBlock,
   ErrorBox,
+  InfoBanner,
   coachBtn,
   createRequestGuard,
 } from '../../components/coach/CoachShared';
@@ -26,6 +27,7 @@ export default function CoachPlan() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [infoMessage, setInfoMessage] = useState(null);
   const [newGoal, setNewGoal] = useState('');
   const [newAction, setNewAction] = useState({ title: '', dueDate: '' });
   const [newItem, setNewItem] = useState({ need: '', objective: '' });
@@ -91,9 +93,15 @@ export default function CoachPlan() {
   const seedPlan = async () => {
     setBusy(true);
     setError(null);
+    setInfoMessage(null);
     try {
       const res = await coachApi.seedPlanFromDiagnosis(caseId);
       setPlan(res.data);
+      if (res.meta?.added === 0) {
+        setInfoMessage(
+          res.message || 'Your plan already includes every need from the latest diagnosis'
+        );
+      }
       await load();
     } catch (err) {
       setError(parseCoachError(err, 'Could not seed plan — run diagnosis first'));
@@ -164,6 +172,7 @@ export default function CoachPlan() {
         ) : (
           <div className="space-y-10">
             <ErrorBox error={error} onDismiss={() => setError(null)} />
+            {infoMessage && <InfoBanner tone="blue">{infoMessage}</InfoBanner>}
 
             {/* Plan board */}
             <section>

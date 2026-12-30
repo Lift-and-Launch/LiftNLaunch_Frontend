@@ -20,6 +20,7 @@ import {
   createRequestGuard,
 } from '../../components/coach/CoachShared';
 import { useCoachAiConsent } from '../../components/coach/AiConsent';
+import { useCoachCase } from '../../context/CoachCaseContext';
 import Seo from '../../seo/Seo';
 import { coachApi, isAiConsentError, parseCoachError } from '../../api/coach';
 
@@ -133,8 +134,11 @@ function assessCompletion(fields, values, minPercent = MIN_DEFAULT) {
 
   const percent =
     totalWeight === 0 ? 0 : Math.round((completedWeight / totalWeight) * 100);
+  const requiredFields = list.filter((f) => f.required);
   const requiredMissing = missingFields.filter((f) => f.required);
   const optionalMissing = missingFields.filter((f) => !f.required);
+  const requiredTotal = requiredFields.length;
+  const requiredFilled = requiredTotal - requiredMissing.length;
 
   return {
     percent,
@@ -143,6 +147,8 @@ function assessCompletion(fields, values, minPercent = MIN_DEFAULT) {
     missingFields,
     requiredMissing,
     optionalMissing,
+    requiredFilled,
+    requiredTotal,
     filledCount: filledFields.length,
     totalCount: list.length,
     readyForDiagnosis: percent >= minPercent && requiredMissing.length === 0,
@@ -164,6 +170,7 @@ function fieldInputClass(filled) {
 export default function CoachIntake() {
   const { caseId } = useParams();
   const navigate = useNavigate();
+  const { refreshCase } = useCoachCase();
   const { runWithConsent, ConsentModal } = useCoachAiConsent();
   const [schema, setSchema] = useState(null);
   const [values, setValues] = useState({});
@@ -357,6 +364,7 @@ export default function CoachIntake() {
       await persist({ silent: true });
       const result = await runWithConsent(async () => {
         await coachApi.runDiagnosis(caseId);
+        await refreshCase();
         navigate(`/dashboard/coach/cases/${caseId}/diagnosis`);
       });
       if (result?.deferred) return;
@@ -619,7 +627,7 @@ export default function CoachIntake() {
                   title={
                     live.readyForDiagnosis
                       ? 'Generate diagnosis'
-                      : 'Reach the completion target and fill required fields first'
+                      : 'Fill in all required fields first'
                   }
                 >
                   {diagnosing ? (
@@ -700,7 +708,9 @@ export default function CoachIntake() {
                       <span>
                         {live.filledCount}/{live.totalCount} fields
                       </span>
-                      <span>Goal {minPercent}%</span>
+                      <span>
+                        {live.requiredFilled} of {live.requiredTotal} required done
+                      </span>
                     </div>
                   </div>
 
@@ -710,29 +720,13 @@ export default function CoachIntake() {
                         Ready for diagnosis
                       </p>
                       <p className="text-xs font-medium text-emerald-700/80 mt-1 leading-relaxed">
-                        Required fields are complete and you hit the {minPercent}% target. Generate
-                        when you’re ready.
+                        All required fields are complete. Generate when you’re ready.
                       </p>
                     </div>
                   ) : (
                     <div className="space-y-3">
                       <p className="text-xs font-bold text-gray-500 leading-relaxed">
-                        Need ≥ {minPercent}% plus all required fields.
-                        {remainingToMin > 0 ? (
-                          <>
-                            {' '}
-                            <span className="text-amber-600">
-                              About {remainingToMin}% more to go.
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            {' '}
-                            <span className="text-amber-600">
-                              Percent is fine — finish required fields below.
-                            </span>
-                          </>
-                        )}
+                        Fill in the required fields below to continue.
                       </p>
 
                       {live.requiredMissing.length > 0 && (

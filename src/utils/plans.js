@@ -273,7 +273,14 @@ function extractPlansList(payload) {
   if (Array.isArray(payload.plans)) return payload.plans;
   if (Array.isArray(payload.items)) return payload.items;
   const nested = [];
-  for (const key of ["launchVault", "launchvault", "coach", "bundles", "bundle"]) {
+  for (const key of [
+    "launchVault",
+    "launchvault",
+    "coach",
+    "coachValidation",
+    "bundles",
+    "bundle",
+  ]) {
     if (Array.isArray(payload[key])) nested.push(...payload[key]);
   }
   return nested;

@@ -599,70 +599,28 @@ const UserDashboardView = ({ logout, user }) => {
                    )}
                 </div>
 
-                <div className="grid md:grid-cols-2 gap-8">
+                <div className="grid md:grid-cols-1 gap-8">
                    <div className="bg-gray-900 text-white p-10 rounded-[2.5rem] space-y-6 shadow-xl relative overflow-hidden group">
                       <div className="w-12 h-12 bg-yellow-400 rounded-2xl flex items-center justify-center text-black mb-2 shadow-lg">
                         <NotebookPen size={24} />
                       </div>
                       <h4 className="font-black text-xl tracking-tighter">Storytelling is key</h4>
                       <p className="text-gray-400 font-bold text-sm leading-relaxed">Successful campaigns often have a strong personal narrative. Make sure to clearly explain the "Why" behind your project.</p>
-                      <button className="flex items-center gap-2 text-yellow-400 text-xs font-black uppercase tracking-[0.2em] pt-4 group-hover:gap-4 transition-all cursor-pointer">
-                        Learn more <ArrowRight size={14} />
-                      </button>
-                   </div>
-
-                   <div className="bg-white p-10 rounded-[2.5rem] border border-gray-100 space-y-6 shadow-sm">
-                      <div className="w-12 h-12 bg-gray-100 rounded-2xl flex items-center justify-center text-gray-900 mb-2">
-                        <ShieldCheck size={24} />
-                      </div>
-                      <h4 className="font-black text-xl tracking-tighter text-gray-900">Security & Trust</h4>
-                      <p className="text-gray-400 font-bold text-sm leading-relaxed">Verify your business identity to increase backer trust and unlock higher funding limits.</p>
-                      <button className="flex items-center gap-2 text-gray-900 text-xs font-black uppercase tracking-[0.2em] pt-4 hover:gap-4 transition-all cursor-pointer">
-                        Get Verified <ArrowRight size={14} />
-                      </button>
                    </div>
                 </div>
              </div>
 
              <div className="space-y-8">
-                {/* Statistics Card (Horizontal Content layout) */}
+                {/* Statistics Card */}
                 <div className="bg-white p-8 rounded-[2.5rem] border border-gray-100 shadow-sm">
-                   <h3 className="text-xl font-black text-gray-900 mb-6 flex items-center gap-3 uppercase tracking-tight">
+                   <h3 className="text-xl font-black text-gray-900 mb-4 flex items-center gap-3 uppercase tracking-tight">
                       Statistics
                    </h3>
-                   <div className="grid grid-cols-3 gap-4">
-                      {/* Followers */}
-                      <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 flex flex-col justify-between h-28">
-                        <div>
-                          <p className="text-[9px] font-black text-gray-400 uppercase tracking-wider mb-1">Followers</p>
-                          <p className="text-lg font-black text-gray-900 leading-none">2,481</p>
-                        </div>
-                        <div className="px-1.5 py-0.5 bg-green-100 text-green-600 rounded text-[8px] font-black w-fit">+12%</div>
-                      </div>
-                      
-                      {/* Views */}
-                      <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 flex flex-col justify-between h-28">
-                        <div>
-                          <p className="text-[9px] font-black text-gray-400 uppercase tracking-wider mb-1">Views</p>
-                          <p className="text-lg font-black text-gray-900 leading-none">12.5K</p>
-                        </div>
-                        <div className="px-1.5 py-0.5 bg-green-100 text-green-600 rounded text-[8px] font-black w-fit">+8%</div>
-                      </div>
-
-                      {/* Engagement */}
-                      <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 flex flex-col justify-between h-28">
-                        <div>
-                          <p className="text-[9px] font-black text-gray-400 uppercase tracking-wider mb-1">Engagement</p>
-                          <p className="text-lg font-black text-gray-900 leading-none">84%</p>
-                        </div>
-                        <div className="px-1.5 py-0.5 bg-yellow-100 text-yellow-600 rounded text-[8px] font-black w-fit">Stable</div>
-                      </div>
-                   </div>
-                   
-                   <div className="mt-6 pt-6 border-t border-gray-50">
-                      <button className="w-full py-4 bg-gray-50 hover:bg-gray-100 text-gray-900 rounded-2xl font-black text-xs uppercase tracking-widest transition-all cursor-pointer">
-                        View Detailed Reports
-                      </button>
+                   <div className="p-6 bg-gray-50 rounded-2xl border border-gray-100 text-center">
+                      <BarChart3 size={28} className="mx-auto text-gray-300 mb-3" />
+                      <p className="text-sm font-bold text-gray-600 leading-relaxed">
+                        No campaign data yet. Your stats will appear here after you launch.
+                      </p>
                    </div>
                 </div>
 
