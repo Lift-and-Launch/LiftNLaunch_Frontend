@@ -86,7 +86,7 @@ export default function SignUp() {
           <div className="text-center mb-10">
             <h2 className="text-3xl font-black text-gray-900 mb-2">Join Us</h2>
             <p className="text-gray-500">
-              {postAuthPath === '/pricing'
+              {postAuthPath.startsWith('/pricing')
                 ? 'Create an account to start your 15-day free trial'
                 : 'Create your Lift & Launch account'}
             </p>

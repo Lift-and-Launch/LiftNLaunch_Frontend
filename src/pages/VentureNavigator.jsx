@@ -147,8 +147,8 @@ export default function VentureNavigator() {
   const startHref = canAccessPremiumFeatures(user)
     ? "/dashboard/coach"
     : user
-      ? "/pricing"
-      : "/signup";
+      ? "/pricing?tab=coach"
+      : { pathname: "/signup", state: { from: { pathname: "/pricing?tab=coach" } } };
 
   const scrollToHowItWorks = () => {
     document

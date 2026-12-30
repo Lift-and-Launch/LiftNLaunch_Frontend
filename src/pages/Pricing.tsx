@@ -51,18 +51,41 @@ const CATEGORY_TABS: { id: PricingCategory; label: string }[] = [
   { id: "bundle", label: "Growth & Elite Bundles ✨" },
 ];
 
+const VALID_CATEGORIES: PricingCategory[] = ["launchvault", "coach", "bundle"];
+
+function resolveInitialCategory(search: string): PricingCategory {
+  const tab = new URLSearchParams(search).get("tab");
+  if (tab && VALID_CATEGORIES.includes(tab as PricingCategory)) {
+    return tab as PricingCategory;
+  }
+  const returnPath = getPricingReturnPath();
+  if (returnPath && returnPath.startsWith("/dashboard/coach")) {
+    return "coach";
+  }
+  return "launchvault";
+}
+
 export default function Pricing() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { user } = useAuth();
   const [hovered, setHovered] = useState<string | null>(null);
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const [tiers, setTiers] = useState<PricingTier>(ALL_PRICING_TIERS);
-  const [activeCategory, setActiveCategory] = useState<PricingCategory>("launchvault");
+  const [activeCategory, setActiveCategory] = useState<PricingCategory>(() =>
+    resolveInitialCategory(location.search)
+  );
   const [plansLoading, setPlansLoading] = useState(true);
   const [entitlements, setEntitlements] = useState<Record<string, unknown> | null>(
     null
   );
-  const navigate = useNavigate();
-  const location = useLocation();
-  const { user } = useAuth();
+
+  useEffect(() => {
+    const tab = new URLSearchParams(location.search).get("tab");
+    if (tab && VALID_CATEGORIES.includes(tab as PricingCategory)) {
+      setActiveCategory(tab as PricingCategory);
+    }
+  }, [location.search]);
 
   useEffect(() => {
     const fromState = pathFromLocationLike(

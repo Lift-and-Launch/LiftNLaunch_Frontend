@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { RefreshCw, Loader2, Kanban, History, Sparkles, Check } from 'lucide-react';
 import { coachApi, isAiConsentError, parseCoachError } from '../../api/coach';
 import {
@@ -81,7 +81,8 @@ function diagnosisTitle(d) {
 
 export default function CoachDiagnosis() {
   const { caseId } = useParams();
-  const { setHeaderActions } = useCoachCase();
+  const navigate = useNavigate();
+  const { setHeaderActions, refreshCase } = useCoachCase();
   const { runWithConsent, ConsentModal } = useCoachAiConsent();
   const [diagnosis, setDiagnosis] = useState(null);
   const [history, setHistory] = useState([]);
@@ -90,6 +91,7 @@ export default function CoachDiagnosis() {
   const [loading, setLoading] = useState(true);
   const [loadingHistoryItem, setLoadingHistoryItem] = useState(false);
   const [running, setRunning] = useState(false);
+  const [building, setBuilding] = useState(false);
   const [error, setError] = useState(null);
 
   const latestId = useMemo(
@@ -188,6 +190,7 @@ export default function CoachDiagnosis() {
     try {
       const result = await runWithConsent(async () => {
         const res = await coachApi.runDiagnosis(caseId);
+        await refreshCase();
         const created = res.data?.diagnosis || res.data;
         setDiagnosis(created);
         setSelectedId(diagnosisId(created));
@@ -200,6 +203,20 @@ export default function CoachDiagnosis() {
       setError(parseCoachError(err, 'Diagnosis failed — complete intake first if prompted'));
     } finally {
       setRunning(false);
+    }
+  };
+
+  const buildPlan = async () => {
+    if (building) return;
+    setBuilding(true);
+    setError(null);
+    try {
+      await coachApi.seedPlanFromDiagnosis(caseId);
+      navigate(`/dashboard/coach/cases/${caseId}/plan`);
+    } catch (err) {
+      setError(parseCoachError(err, 'Could not build the plan'));
+    } finally {
+      setBuilding(false);
     }
   };
 
@@ -355,7 +372,7 @@ export default function CoachDiagnosis() {
                 </div>
                 <p className="font-black text-gray-900 mb-2 text-lg">No diagnosis yet</p>
                 <p className="text-sm text-gray-500 mb-8 max-w-md mx-auto">
-                  Finish intake (≥70% + required fields), then generate a report. You’ll be asked to accept the AI privacy notice the first time.
+                  Finish intake (fill in all required intake fields), then generate a report. You’ll be asked to accept the AI privacy notice the first time.
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-3">
                   <Link
@@ -437,12 +454,15 @@ export default function CoachDiagnosis() {
                       ))}
                     </ol>
                     {!viewingHistorical && (
-                      <Link
-                        to={`/dashboard/coach/cases/${caseId}/plan`}
+                      <button
+                        type="button"
+                        onClick={buildPlan}
+                        disabled={building}
                         className={`${coachBtn} inline-flex items-center gap-2 mt-6 px-5 py-3 rounded-xl bg-yellow-400 hover:bg-yellow-500 font-black text-xs uppercase tracking-widest shadow-md shadow-yellow-400/20`}
                       >
-                        <Kanban size={14} /> Build plan from diagnosis
-                      </Link>
+                        {building ? <Loader2 className="animate-spin" size={14} /> : <Kanban size={14} />}
+                        {building ? 'Building plan…' : 'Build plan from diagnosis'}
+                      </button>
                     )}
                   </section>
                 )}
